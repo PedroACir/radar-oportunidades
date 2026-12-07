@@ -4,7 +4,7 @@ Projeto de uso interno para reunir informações relevantes para pequenos negóc
 
 **Fluxo principal:** coletar dados filtrados → analisar oportunidades → notificar a equipe.
 
-**Etapa atual:** desenvolvimento da etapa 1 (coleta e armazenamento). Código e planilha preparados; publicação do Apps Script e validação integrada ainda pendentes. As etapas 2–4 estão planejadas.
+**Etapa atual:** validação da etapa 1 (coleta e armazenamento). A primeira coleta manual gravou dados na planilha em 07/12/2026. A correção da contagem do limite diário foi aplicada e conferida no Apps Script via `clasp`. O teste de repetição e a configuração do Google Alerts estão pendentes. O código das etapas 2–4 também está no Apps Script, com ativação integrada pendente.
 
 ## Estrutura da documentação
 

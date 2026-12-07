@@ -4,7 +4,10 @@ var RADAR_HEADERS = {
   'Calendário': ['id','evento','origem','tipo','publicos','pauta','antecedenciaSemanas','regra','data2026','data2027','fonte','status'],
   'Notícias': ['id','chave','titulo','resumo','url','fonte','publicacao','coleta','diaColeta','estado','diaSelecao','temasColeta'],
   'Oportunidades': ['id','chave','titulo','origem','dataReferencia','dataExibicao','fonte','coleta','estado','categoria','prioridade','explicacao'],
-  'Execuções': ['instante','tipo','estado','detalhe']
+  'Execuções': ['instante','tipo','estado','detalhe'],
+  'Análises': ['entrada','oportunidade','instante','dados'],
+  'Calibração': ['instante','rubrica','modelo','caso','estado','comparacao'],
+  'Entregas': ['chave','tipo','periodo','estado','instante','mensagem','itens','detalhe','tentarApos']
 };
 function radarBook() {
   var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
@@ -22,14 +25,17 @@ function readRows(book, name) {
     var object = {}; headers.forEach(function (key, i) { object[key] = row[i]; }); return object;
   });
 }
-function appendRadar(book, name, records) {
-  if (!records.length) return;
-  var sheet = book.getSheetByName(name), headers = RADAR_HEADERS[name];
-  var values = records.map(function (record) { return headers.map(function (h) {
+function radarValues(name, records) {
+  return records.map(function (record) { return RADAR_HEADERS[name].map(function (h) {
     var v = record[h] === undefined ? '' : record[h];
     // Textos externos nunca podem se tornar fórmulas da planilha.
     return typeof v === 'string' && /^[=+@-]/.test(v) ? "'" + v : v;
   }); });
+}
+function appendRadar(book, name, records) {
+  if (!records.length) return;
+  var sheet = book.getSheetByName(name), headers = RADAR_HEADERS[name];
+  var values = radarValues(name, records);
   var end = sheet.getLastRow() + values.length;
   if (end > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), end - sheet.getMaxRows());
   sheet.getRange(sheet.getLastRow() + 1, 1, values.length, headers.length).setValues(values);
@@ -43,7 +49,7 @@ function radarConfig(book) {
   readRows(book, 'Configurações').forEach(function (row) { conf[row.chave] = String(row.valor); });
   return conf;
 }
-function collectRadar(save) {
+function collectRadar(save, scheduled, testFeed) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) throw new Error('Outra coleta está em execução.');
   try {
@@ -55,17 +61,31 @@ function collectRadar(save) {
         return !Array.isArray(c.all) || !c.all.length || c.all.some(function (g) { return !Array.isArray(g) || !g.length; });
       });
     })) throw new Error('Configure os cinco grupos de FILTROS_JSON.');
-    var feeds = JSON.parse(config.FEEDS_JSON || '[]');
-    if (!Array.isArray(feeds) || !feeds.length) throw new Error('Configure ao menos um feed.');
+    var feeds = radarFeeds(config);
+    if (!feeds.length) throw new Error('Configure ao menos um feed.');
+    if (!save && testFeed) feeds.push(testFeed);
     var now = new Date(), today = Utilities.formatDate(now, 'America/Sao_Paulo', 'yyyy-MM-dd');
+    var props = scheduled ? PropertiesService.getScriptProperties() : null;
+    if (scheduled && props.getProperty('RADAR_COLETA_CONCLUIDA') === today) return {estado:'JA_COLETADO'};
+    if (scheduled && now.getTime() - Number(props.getProperty('RADAR_ULTIMA_TENTATIVA_COLETA')) < 3600000) {
+      return {estado:'AGUARDANDO_NOVA_TENTATIVA'};
+    }
+    if (scheduled) props.setProperty('RADAR_ULTIMA_TENTATIVA_COLETA', String(now.getTime()));
     var existing = readRows(book, 'Notícias'), opportunities = readRows(book, 'Oportunidades');
-    var items = [], errors = [];
+    existing.forEach(function (row) {
+      // O Sheets pode interpretar os dias ISO gravados como células de data.
+      if (row.diaSelecao instanceof Date) {
+        row.diaSelecao = Utilities.formatDate(row.diaSelecao, 'America/Sao_Paulo', 'yyyy-MM-dd');
+      }
+    });
+    var items = [], errors = [], googleAlertsLidos = 0;
     feeds.forEach(function (feed, index) {
       if (!/^https:\/\//.test(feed.url || '')) { errors.push('Fonte ' + index + ': URL HTTPS inválida'); return; }
       try {
         var response = UrlFetchApp.fetch(feed.url, {muteHttpExceptions: true});
         if (response.getResponseCode() !== 200) throw new Error('HTTP ' + response.getResponseCode());
         items = items.concat(parseFeedXml(response.getContentText(), feed.nome || 'Fonte ' + index));
+        if (isRadarGoogleAlerts(feed.url)) googleAlertsLidos++;
       } catch (error) { errors.push('Fonte ' + index + ': ' + (String(error.message).match(/HTTP \d+/) || ['falha de leitura/XML'])[0]); }
     });
     // Ordem determinística: publicações mais recentes primeiro, URL para desempate.
@@ -94,7 +114,7 @@ function collectRadar(save) {
         fonte: event.fonte, coleta: now.toISOString(), estado: 'AGUARDANDO_ANALISE'});
     });
     var summary = {modo: save ? 'GRAVACAO' : 'SIMULACAO', noticias: news.length, calendario: calendar.length,
-      selecionadasParaAnalise: chosen.size, naFila: existing.concat(news).filter(function (r) { return r.estado === 'NA_FILA' && !chosen.has(r.chave); }).length, calendarioNaoSelecionado: calendarPending, falhas: errors};
+      selecionadasParaAnalise: chosen.size, naFila: existing.concat(news).filter(function (r) { return r.estado === 'NA_FILA' && !chosen.has(r.chave); }).length, calendarioNaoSelecionado: calendarPending, googleAlertsLidos: googleAlertsLidos, falhas: errors};
     if (save) {
       // Persistir os dados antes do log permite retomar após falha parcial sem repetir URLs.
       appendRadar(book, 'Notícias', news);
@@ -104,18 +124,37 @@ function collectRadar(save) {
       });
       SpreadsheetApp.flush();
       appendRadar(book, 'Oportunidades', calendar);
-      logRadar(book, 'COLETA_MANUAL', errors.length ? 'PARCIAL' : 'OK', JSON.stringify(summary));
+      logRadar(book, scheduled ? 'COLETA_AGENDADA' : 'COLETA_MANUAL', errors.length ? 'PARCIAL' : 'OK', JSON.stringify(summary));
+      if (scheduled && !errors.length) props.setProperty('RADAR_COLETA_CONCLUIDA', today);
     }
     console.log(JSON.stringify(summary));
     return summary;
   } finally { lock.releaseLock(); }
 }
+function isRadarGoogleAlerts(url) {
+  return /^https:\/\/(www\.)?google\.com(?:\.br)?\/alerts\/feeds\/[^\s]+$/i.test(url || '');
+}
+function radarFeeds(config) {
+  var feeds = JSON.parse(config.FEEDS_JSON || '[]');
+  if (!Array.isArray(feeds)) throw new Error('FEEDS_JSON precisa ser uma lista de fontes.');
+  var alerts = (config.GOOGLE_ALERTS_RSS || '').split(/\s+/).filter(Boolean);
+  if (alerts.some(function (url) { return !isRadarGoogleAlerts(url); })) {
+    throw new Error('Use os endereços RSS do Google Alerts em GOOGLE_ALERTS_RSS.');
+  }
+  var seen = new Set(feeds.map(function (feed) { return feed.url; }));
+  alerts.forEach(function (url, index) {
+    if (seen.has(url)) return;
+    seen.add(url);
+    feeds.push({nome:'Google Alerts ' + (index + 1), url:url});
+  });
+  return feeds;
+}
 function simularColeta() { return collectRadar(false); }
 function executarColetaManual() { return collectRadar(true); }
 function diagnosticarConfiguracao() {
   var book = radarBook(), config = radarConfig(book);
-  Object.keys(RADAR_HEADERS).forEach(function (name) { readRows(book, name); });
+  ['Calendário','Notícias','Oportunidades','Execuções'].forEach(function (name) { readRows(book, name); });
   var result = {planilha: book.getId(), filtrosConfirmados: config.FILTROS_CONFIRMADOS === 'SIM',
-    limiteDiario: 10, automacaoAtiva: false, etapa: 1};
+    limiteDiario: 10, automacaoAtiva: !!PropertiesService.getScriptProperties().getProperty('RADAR_GATILHO'), etapa: 1};
   console.log(JSON.stringify(result)); return result;
 }
