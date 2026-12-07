@@ -1,0 +1,336 @@
+[
+  {
+    "tema": "Mudança e dúvida",
+    "clauses": [
+      {
+        "all": [
+          [
+            "MEI",
+            "microempreendedor individual"
+          ],
+          [
+            "nova regra",
+            "nova lei"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "reforma tributária"
+          ],
+          [
+            "MEI",
+            "Simples Nacional",
+            "pequenas empresas"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "nanoempreendedor"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "NFS-e",
+            "nota fiscal de serviço eletrônica",
+            "nota fiscal de serviço"
+          ],
+          [
+            "MEI",
+            "microempresa",
+            "pequena empresa"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "IBS"
+          ],
+          [
+            "CBS"
+          ],
+          [
+            "Simples Nacional"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "Simples Híbrido"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "limite de faturamento"
+          ],
+          [
+            "MEI",
+            "microempreendedor individual"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "DASN-SIMEI",
+            "declaração anual do MEI",
+            "DAS do MEI"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "tema": "Risco",
+    "clauses": [
+      {
+        "all": [
+          [
+            "golpe",
+            "fraude"
+          ],
+          [
+            "PIX"
+          ],
+          [
+            "pequenos negócios",
+            "comerciantes"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "MEI",
+            "microempreendedor individual"
+          ],
+          [
+            "multa",
+            "cancelamento do CNPJ"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "inadimplência",
+            "endividamento",
+            "dívidas"
+          ],
+          [
+            "MEI",
+            "microempresas",
+            "pequenas empresas",
+            "pequenos negócios"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "fake news"
+          ],
+          [
+            "reforma tributária"
+          ],
+          [
+            "MEI",
+            "pequenos negócios",
+            "Simples Nacional"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "tema": "Oportunidade",
+    "clauses": [
+      {
+        "all": [
+          [
+            "Promampe",
+            "Frampre",
+            "crédito assistido",
+            "Desenrola Pequenos Negócios"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "linha de crédito",
+            "financiamento"
+          ],
+          [
+            "MEI",
+            "microempreendedor",
+            "pequenos negócios"
+          ]
+        ],
+        "exclude": [
+          "consignado"
+        ]
+      },
+      {
+        "all": [
+          [
+            "edital",
+            "chamamento público"
+          ],
+          [
+            "MEI",
+            "microempreendedores",
+            "pequenos negócios"
+          ]
+        ],
+        "exclude": [
+          "consurso",
+          "concurso",
+          "processo"
+        ]
+      },
+      {
+        "all": [
+          [
+            "cursos gratuitos",
+            "capacitação gratuitas"
+          ],
+          [
+            "Sebrae"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "inteligência artificial",
+            "IA"
+          ],
+          [
+            "pequenos negócios",
+            "MEI",
+            "microempreendedor"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "ideias de negócio",
+            "negócios em alta",
+            "setores em alta"
+          ],
+          [
+            "pequenos negócios",
+            "empreender"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "tema": "Comportamento",
+    "clauses": [
+      {
+        "all": [
+          [
+            "comportamento do consumidor",
+            "hábitos de compra",
+            "hábitos de consumo"
+          ],
+          [
+            "varejo",
+            "comércio",
+            "lojistas"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "pesquisa"
+          ],
+          [
+            "consumidores",
+            "brasileiros"
+          ],
+          [
+            "compras online",
+            "WhatsApp",
+            "redes sociais",
+            "Pix"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "tendências de consumo",
+            "consumo consciente"
+          ],
+          [
+            "pequenos negócios",
+            "pequenas empresas",
+            "lojistas"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "CNDL",
+            "SPC Brasil",
+            "Serasa",
+            "Fecomércio",
+            "IBEVAR",
+            "Instituto Locomotiva"
+          ],
+          [
+            "pesquisa",
+            "levantamento"
+          ]
+        ]
+      }
+    ]
+  },
+  {
+    "tema": "Momento",
+    "clauses": [
+      {
+        "all": [
+          [
+            "Black Friday",
+            "Cyber Monday"
+          ],
+          [
+            "pequenos negócios",
+            "MEI",
+            "pequenas empresas"
+          ]
+        ]
+      },
+      {
+        "all": [
+          [
+            "tendências para 2027",
+            "perspectivas para 2027"
+          ],
+          [
+            "pequenos negócios",
+            "MEI",
+            "empreendedores"
+          ]
+        ]
+      }
+    ]
+  }
+]
