@@ -49,6 +49,59 @@ function radarConfig(book) {
   readRows(book, 'Configurações').forEach(function (row) { conf[row.chave] = String(row.valor); });
   return conf;
 }
+function radarTetoSuspenso(book, config) {
+  var start = Date.parse(config.SUSPENDER_TETO_ATE_ALERTA_DESDE);
+  if (!Number.isFinite(start) || start > Date.now()) return false;
+  return !readRows(book, 'Entregas').some(function (row) {
+    return row.tipo === 'ALERTA' && row.estado === 'ENVIADO' && Date.parse(row.instante) >= start;
+  });
+}
+function radarReadFeeds(feeds) {
+  var result = {items:[], errors:[], googleAlertsLidos:0};
+  var requests = [];
+  feeds.forEach(function (feed, index) {
+    if (!/^https:\/\//.test(feed.url || '')) {
+      result.errors.push('Fonte ' + index + ': URL HTTPS inválida');
+      return;
+    }
+    requests.push({feed:feed, index:index, request:{url:feed.url, muteHttpExceptions:true}});
+  });
+  function read(entry, response) {
+    try {
+      var status = response.getResponseCode();
+      if (status !== 200) throw new Error('HTTP ' + status);
+      result.items = result.items.concat(parseFeedXml(response.getContentText(), entry.feed.nome || 'Fonte ' + entry.index));
+      if (isRadarGoogleAlerts(entry.feed.url)) result.googleAlertsLidos++;
+    } catch (error) {
+      result.errors.push('Fonte ' + entry.index + ': ' + (String(error.message).match(/HTTP \d+/) || ['falha de leitura/XML'])[0]);
+    }
+  }
+  function readOne(entry) {
+    var response;
+    try { response = UrlFetchApp.fetch(entry.feed.url, {muteHttpExceptions:true}); }
+    catch (error) {
+      result.errors.push('Fonte ' + entry.index + ': falha de conexão');
+      return;
+    }
+    read(entry, response);
+  }
+  for (var offset = 0; offset < requests.length; offset += 10) {
+    var batch = requests.slice(offset, offset + 10);
+    if (batch.length === 1) {
+      readOne(batch[0]);
+      continue;
+    }
+    var responses;
+    try { responses = UrlFetchApp.fetchAll(batch.map(function (entry) { return entry.request; })); }
+    catch (error) {
+      batch.forEach(readOne);
+      continue;
+    }
+    batch.forEach(function (entry, index) { read(entry, responses[index]); });
+  }
+  return result;
+}
+
 function collectRadar(save, scheduled, testFeed) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(1000)) throw new Error('Outra coleta está em execução.');
@@ -65,12 +118,7 @@ function collectRadar(save, scheduled, testFeed) {
     if (!feeds.length) throw new Error('Configure ao menos um feed.');
     if (!save && testFeed) feeds.push(testFeed);
     var now = new Date(), today = Utilities.formatDate(now, 'America/Sao_Paulo', 'yyyy-MM-dd');
-    var props = scheduled ? PropertiesService.getScriptProperties() : null;
-    if (scheduled && props.getProperty('RADAR_COLETA_CONCLUIDA') === today) return {estado:'JA_COLETADO'};
-    if (scheduled && now.getTime() - Number(props.getProperty('RADAR_ULTIMA_TENTATIVA_COLETA')) < 3600000) {
-      return {estado:'AGUARDANDO_NOVA_TENTATIVA'};
-    }
-    if (scheduled) props.setProperty('RADAR_ULTIMA_TENTATIVA_COLETA', String(now.getTime()));
+    var noDailyLimit = radarTetoSuspenso(book, config);
     var existing = readRows(book, 'Notícias'), opportunities = readRows(book, 'Oportunidades');
     existing.forEach(function (row) {
       // O Sheets pode interpretar os dias ISO gravados como células de data.
@@ -78,16 +126,8 @@ function collectRadar(save, scheduled, testFeed) {
         row.diaSelecao = Utilities.formatDate(row.diaSelecao, 'America/Sao_Paulo', 'yyyy-MM-dd');
       }
     });
-    var items = [], errors = [], googleAlertsLidos = 0;
-    feeds.forEach(function (feed, index) {
-      if (!/^https:\/\//.test(feed.url || '')) { errors.push('Fonte ' + index + ': URL HTTPS inválida'); return; }
-      try {
-        var response = UrlFetchApp.fetch(feed.url, {muteHttpExceptions: true});
-        if (response.getResponseCode() !== 200) throw new Error('HTTP ' + response.getResponseCode());
-        items = items.concat(parseFeedXml(response.getContentText(), feed.nome || 'Fonte ' + index));
-        if (isRadarGoogleAlerts(feed.url)) googleAlertsLidos++;
-      } catch (error) { errors.push('Fonte ' + index + ': ' + (String(error.message).match(/HTTP \d+/) || ['falha de leitura/XML'])[0]); }
-    });
+    var feedsRead = radarReadFeeds(feeds);
+    var items = feedsRead.items, errors = feedsRead.errors;
     // Ordem determinística: publicações mais recentes primeiro, URL para desempate.
     items.sort(function (a, b) {
       return (Date.parse(b.published) || 0) - (Date.parse(a.published) || 0) || String(a.url).localeCompare(String(b.url));
@@ -98,7 +138,7 @@ function collectRadar(save, scheduled, testFeed) {
       titulo: item.title, resumo: item.summary.length > 40000 ? item.summary.slice(0, 39960) + ' [texto limitado; consultar fonte]' : item.summary, url: item.url, fonte: item.source,
       publicacao: item.published, coleta: now.toISOString(), diaColeta: today, estado: 'NA_FILA', diaSelecao: '', temasColeta: RadarCore.matchesRules(item, rules).join('; ')}; });
     var chosen = new Set(RadarCore.queueSelection(existing.concat(news), today,
-      RadarCore.terms(config.TERMOS_INCLUSAO), RadarCore.terms(config.TERMOS_EXCLUSAO), rules));
+      RadarCore.terms(config.TERMOS_INCLUSAO), RadarCore.terms(config.TERMOS_EXCLUSAO), rules, noDailyLimit));
     news.forEach(function (row) { if (chosen.has(row.chave)) { row.estado = 'AGUARDANDO_ANALISE'; row.diaSelecao = today; } });
     var calendar = [], calendarPending = 0, keys = new Set(opportunities.map(function (r) { return r.chave; }));
     readRows(book, 'Calendário').forEach(function (event) {
@@ -114,7 +154,8 @@ function collectRadar(save, scheduled, testFeed) {
         fonte: event.fonte, coleta: now.toISOString(), estado: 'AGUARDANDO_ANALISE'});
     });
     var summary = {modo: save ? 'GRAVACAO' : 'SIMULACAO', noticias: news.length, calendario: calendar.length,
-      selecionadasParaAnalise: chosen.size, naFila: existing.concat(news).filter(function (r) { return r.estado === 'NA_FILA' && !chosen.has(r.chave); }).length, calendarioNaoSelecionado: calendarPending, googleAlertsLidos: googleAlertsLidos, falhas: errors};
+      tetoDiarioSuspenso:noDailyLimit,
+      selecionadasParaAnalise: chosen.size, naFila: existing.concat(news).filter(function (r) { return r.estado === 'NA_FILA' && !chosen.has(r.chave); }).length, calendarioNaoSelecionado: calendarPending, googleAlertsLidos: feedsRead.googleAlertsLidos, falhas: errors};
     if (save) {
       // Persistir os dados antes do log permite retomar após falha parcial sem repetir URLs.
       appendRadar(book, 'Notícias', news);
@@ -125,7 +166,6 @@ function collectRadar(save, scheduled, testFeed) {
       SpreadsheetApp.flush();
       appendRadar(book, 'Oportunidades', calendar);
       logRadar(book, scheduled ? 'COLETA_AGENDADA' : 'COLETA_MANUAL', errors.length ? 'PARCIAL' : 'OK', JSON.stringify(summary));
-      if (scheduled && !errors.length) props.setProperty('RADAR_COLETA_CONCLUIDA', today);
     }
     console.log(JSON.stringify(summary));
     return summary;

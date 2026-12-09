@@ -1,7 +1,11 @@
 var RADAR_CATEGORIES = ['Mudança e dúvida', 'Risco', 'Oportunidade', 'Comportamento', 'Momento'];
 var RADAR_ANALYSIS = 'Análises';
 var RADAR_ANALYSIS_LIMITS = {NOTICIA:10, CALENDARIO:3};
-var RADAR_RUBRIC_VERSION = '1';
+var RADAR_RUBRIC_VERSION = '2';
+
+function radarActiveAnalysis(journal) {
+  return journal.filter(function (row) { return !JSON.parse(row.dados).anulada; });
+}
 
 function radarAnalysisAttempts(props, today) {
   var attempts = JSON.parse(props.getProperty('RADAR_ANALISE_DIARIA') || '{}');
@@ -61,7 +65,10 @@ function radarGemini(config, item, candidates, today) {
     resumo: {type:'string'}, explicacao: {type:'string'}, acao: {type:'string'}, mudancaMaterial: {type:'boolean'}
   };
   var calendar = item.tipo === 'CALENDARIO';
-  if (calendar) {
+  var canLink = !calendar && candidates.length > 0;
+  if (canLink) {
+    fields.evento.enum = [''].concat(candidates.map(function (row) { return row.chave; }));
+  } else {
     delete fields.evento;
     delete fields.mudancaMaterial;
   }
@@ -72,17 +79,19 @@ function radarGemini(config, item, candidates, today) {
     'Oportunidade para oferta concreta como edital, formação ou crédito. Comportamento para tendência observada no público ou mercado.',
     'Momento para data sazonal ou ocasião do calendário que orienta o planejamento.',
     calendar ? 'A ocorrência do calendário já está identificada. Avalie a ocorrência fornecida.'
+      : !canLink ? 'Avalie somente a notícia fornecida, sem procurar vínculos.'
       : 'Vincule à chave fornecida apenas se houver evidência da mesma ocorrência, programa ou edição, com público e local compatíveis.',
-    calendar ? '' : 'Uma prorrogação explícita do mesmo edital mantém a chave. Outro município, edição ou programa pode ser outra ocorrência.',
-    calendar ? '' : 'Assunto semelhante sozinho não basta. Para nova oportunidade ou vínculo incerto, retorne evento vazio.',
+    canLink ? 'Uma prorrogação explícita do mesmo edital mantém a chave. Outro município, edição ou programa pode ser outra ocorrência.' : '',
+    canLink ? 'Assunto semelhante sozinho não basta. Para nova oportunidade ou vínculo incerto, retorne evento vazio.' : '',
     'urgencia: 0 pode aguardar, 1 exige preparação neste ciclo, 2 exige ação imediata. Avalie a ação concreta; o prazo pontua separadamente.',
     'alcance: 0 público restrito, 1 um segmento relevante, 2 vários segmentos relevantes.',
     'impacto: 0 pequeno, 1 moderado, 2 ganho ou prejuízo significativo.',
     'prazo é a data explícita para agir em YYYY-MM-DD, ou vazio. Data de publicação e data do evento, por si sós, não são prazos para agir.',
     'Use apenas fatos e datas sustentados pelo material. Se um prazo vigente não estiver informado, retorne vazio.',
+    'Resumo, explicação, ação e notas devem ser fundamentados no item recebido, mesmo quando houver um candidato associado.',
     'Resuma o fato e explique sua relevância em até 400 caracteres por campo. Indique ação concreta em até 200 caracteres.',
-    calendar ? '' : 'mudancaMaterial só é verdadeiro se um candidato existente estiver vinculado e houver nova ação ou prazo explícito.',
-    calendar ? '' : 'Outra fonte relatando a mesma ação e o mesmo prazo mantém mudancaMaterial falso.',
+    canLink ? 'mudancaMaterial só é verdadeiro se um candidato existente estiver vinculado e houver nova ação ou prazo explícito.' : '',
+    canLink ? 'Outra fonte relatando a mesma ação e o mesmo prazo mantém mudancaMaterial falso.' : '',
     'Para uma data provisória de volta às aulas, mencione apenas janeiro e deixe prazo vazio.'
   ].join(' ');
   var response = UrlFetchApp.fetch('https://generativelanguage.googleapis.com/v1beta/models/' + config.model + ':generateContent', {
@@ -127,12 +136,16 @@ function radarGemini(config, item, candidates, today) {
 function radarValidateAnalysis(result, candidates, item, today) {
   var invalid = [];
   if (!result || typeof result !== 'object') throw radarGeminiFailure('Avaliação inválida: objeto ausente.');
-  if (item.tipo === 'CALENDARIO') {
+  if (item.tipo === 'CALENDARIO' || !result.evento) {
     result.evento = '';
     result.mudancaMaterial = false;
+  } else if (!candidates.some(function (candidate) { return candidate.chave === result.evento; })) {
+    // A classificação segue independente quando o vínculo não pode ser confirmado.
+    result.evento = '';
+    result.mudancaMaterial = false;
+    result.vinculoDescartado = true;
   }
   if (!RADAR_CATEGORIES.includes(result.categoria)) invalid.push('categoria');
-  if (result.evento !== '' && !candidates.some(function (candidate) { return candidate.chave === result.evento; })) invalid.push('evento');
   ['urgencia','alcance','impacto'].forEach(function (field) {
     if (![0,1,2].includes(result[field])) invalid.push(field);
   });
@@ -163,7 +176,7 @@ function radarValidateAnalysis(result, candidates, item, today) {
 
 function radarSnapshots(journal, cutoff) {
   var snapshots = new Map();
-  journal.forEach(function (row) {
+  radarActiveAnalysis(journal).forEach(function (row) {
     if (cutoff && radarInstant(row.instante) > cutoff) return;
     var data = JSON.parse(row.dados);
     var old = snapshots.get(row.oportunidade);
@@ -230,8 +243,20 @@ function analisarRadar(validateCalendar) {
     var book = radarBook(), props = PropertiesService.getScriptProperties();
     var settings = radarAnalysisConfig(props);
     var today = radarDay(new Date());
-    var journal = radarEnsureSheet(book, RADAR_ANALYSIS);
+    var journal = radarActiveAnalysis(radarEnsureSheet(book, RADAR_ANALYSIS));
     var opportunities = readRows(book, 'Oportunidades'), news = readRows(book, 'Notícias');
+    var config = radarConfig(book);
+    var collectionRules = JSON.parse(config.FILTROS_JSON || '[]');
+    var filteredNews = 0;
+    news.forEach(function (row, index) {
+      if (row.estado !== 'AGUARDANDO_ANALISE') return;
+      var item = {title:row.titulo, summary:row.resumo, source:row.fonte, url:row.url};
+      if (RadarCore.isGoogleAlertNews(item) && collectionRules.length && !RadarCore.matchesRules(item, collectionRules).length) {
+        row.estado = 'FORA_DO_FILTRO';
+        book.getSheetByName('Notícias').getRange(index + 2, 10, 1, 1).setValues([[row.estado]]);
+        filteredNews++;
+      }
+    });
     var done = new Set(journal.map(function (row) { return row.entrada; }));
     var calendarDetails = new Map(readRows(book, 'Calendário').map(function (row) { return [row.id, row]; }));
     var calendar = opportunities.filter(function (row) { return row.origem === 'CALENDARIO'; });
@@ -242,8 +267,16 @@ function analisarRadar(validateCalendar) {
     queue = queue.filter(function (work) { return !done.has(work.entrada); })
       .sort(function (a,b) { return radarInstant(a.row.coleta).localeCompare(radarInstant(b.row.coleta)); });
     var attempts = radarAnalysisAttempts(props, today);
-    var limits = RADAR_ANALYSIS_LIMITS;
-    var summary = {noticias:0, calendario:0, retentativas503:0, tentativaExtraCalendario:false, falhas:[]};
+    var noDailyLimit = radarTetoSuspenso(book, config);
+    if (noDailyLimit) {
+      queue.sort(function (a, b) { return Number(a.tipo === 'CALENDARIO') - Number(b.tipo === 'CALENDARIO'); });
+    }
+    var limits = {NOTICIA:noDailyLimit ? attempts.NOTICIA + 10 : RADAR_ANALYSIS_LIMITS.NOTICIA,
+      CALENDARIO:RADAR_ANALYSIS_LIMITS.CALENDARIO};
+    var alternateModel = settings.model === 'gemini-3.5-flash-lite' ? 'gemini-3.8-flash' : 'gemini-3.5-flash-lite';
+    var newsSettings = settings;
+    var summary = {noticias:0, calendario:0, retentativas503:0, tentativaExtraCalendario:false,
+      tetoDiarioSuspenso:noDailyLimit, descartadasPeloTitulo:filteredNews, falhas:[]};
     var canTestCalendar = validateCalendar && !journal.some(function (row) { return row.entrada.startsWith('C:'); });
     if (canTestCalendar) {
       var previous = readRows(book, 'Execuções').reverse().find(function (row) { return row.tipo === 'ANALISE'; });
@@ -275,9 +308,13 @@ function analisarRadar(validateCalendar) {
         for (;;) {
           radarReserveAnalysisAttempt(props, attempts, work.tipo);
           try {
-            result = radarValidateAnalysis(radarGemini(settings, item, candidates, today), candidates, item, today);
+            var requestSettings = work.tipo === 'NOTICIA' ? newsSettings : settings;
+            result = radarValidateAnalysis(radarGemini(requestSettings, item, candidates, today), candidates, item, today);
             break;
           } catch (error) {
+            if (noDailyLimit && work.tipo === 'NOTICIA' && error.message === 'Gemini HTTP 503') {
+              newsSettings = {key:settings.key, model:alternateModel};
+            }
             var wait = Math.max(5000, error.retryDelay);
             if (summary.retentativas503 || !(wait <= 15000) || Date.now() - started + wait > 140000 ||
                 attempts[work.tipo] >= limits[work.tipo]) throw error;
@@ -290,7 +327,8 @@ function analisarRadar(validateCalendar) {
         var http = String(error.message).match(/^Gemini HTTP \d{3}$/);
         summary.falhas.push({entrada:work.entrada,
           motivo:http ? http[0] : error.radarDiagnostic ? error.message : 'Falha de comunicação com o Gemini'});
-        if (http || summary.falhas.length >= 3) break;
+        var tryOtherNews = noDailyLimit && work.tipo === 'NOTICIA' && http && http[0] === 'Gemini HTTP 503';
+        if ((http && !tryOtherNews) || summary.falhas.length >= 3) break;
         continue;
       }
       var matched = calendar.find(function (event) { return event.chave === result.evento; });
@@ -303,7 +341,7 @@ function analisarRadar(validateCalendar) {
       }
       var entry = {entrada:work.entrada, oportunidade:work.tipo === 'CALENDARIO' ? row.chave : result.evento || work.entrada,
         instante:new Date().toISOString(),
-        dados:JSON.stringify(Object.assign(result, {rubrica:RADAR_RUBRIC_VERSION, titulo:item.titulo, tipo:work.tipo, dataExibicao:item.dataExibicao,
+        dados:JSON.stringify(Object.assign(result, {modelo:requestSettings.model, rubrica:RADAR_RUBRIC_VERSION, titulo:item.titulo, tipo:work.tipo, dataExibicao:item.dataExibicao,
           coleta:radarInstant(row.coleta), fontes:[String(row.url || row.fonte || '').slice(0, 1000)].filter(Boolean)}))};
       appendRadar(book, RADAR_ANALYSIS, [entry]);
       journal.push(entry);
@@ -313,10 +351,10 @@ function analisarRadar(validateCalendar) {
     }
     radarProjectAnalysis(book, opportunities, news, snapshots, journal);
     summary.tentativasRestantesHoje = {
-      noticias:Math.max(0, limits.NOTICIA - attempts.NOTICIA),
+      noticias:noDailyLimit ? null : Math.max(0, limits.NOTICIA - attempts.NOTICIA),
       calendario:Math.max(0, limits.CALENDARIO - attempts.CALENDARIO)
     };
-    if (summary.noticias || summary.calendario || summary.falhas.length) {
+    if (summary.noticias || summary.calendario || filteredNews || summary.falhas.length) {
       logRadar(book, 'ANALISE', summary.falhas.length ? 'PARCIAL' : 'OK', JSON.stringify(summary));
     }
     return summary;
@@ -333,10 +371,19 @@ function radarCandidates(item, snapshots, calendar) {
     all.set(key, {chave:key, titulo:known ? known.titulo : row.titulo,
       prazo:row.prazo, dataEvento:known ? known.dataEvento : row.dataExibicao, acao:row.acao, resumo:row.resumo});
   });
-  var words = new Set(RadarCore.normalize(item.titulo).match(/[a-z0-9]{4,}/g) || []);
-  function overlap(row) {
-    return (RadarCore.normalize(row.titulo).match(/[a-z0-9]{4,}/g) || [])
-      .filter(function (word) { return words.has(word); }).length;
+  var generic = new Set(['para','pela','pelos','pelas','sobre','comercio','sebrae','noticia','negocio','negocios','pequeno','pequenos','empresa','empresas']);
+  function terms(title) {
+    return new Set((RadarCore.normalize(title).match(/[a-z]{4,}/g) || []).filter(function (word) { return !generic.has(word); }));
   }
-  return Array.from(all.values()).reverse().sort(function (a,b) { return overlap(b) - overlap(a); }).slice(0, 50);
+  var words = terms(item.titulo);
+  var title = RadarCore.normalize(item.titulo);
+  return Array.from(all.values()).reverse().map(function (row) {
+    var candidateTerms = terms(row.titulo);
+    var shared = Array.from(candidateTerms).filter(function (word) { return words.has(word); }).length;
+    return {row:row, shared:shared, coverage:shared / Math.min(words.size, candidateTerms.size),
+      exact:!!title && title === RadarCore.normalize(row.titulo)};
+  }).filter(function (entry) {
+    return entry.exact || (entry.shared >= 2 && entry.coverage >= 0.34);
+  }).sort(function (a,b) { return b.shared - a.shared || b.coverage - a.coverage; })
+    .slice(0, 12).map(function (entry) { return entry.row; });
 }

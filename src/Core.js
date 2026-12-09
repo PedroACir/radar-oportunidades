@@ -30,13 +30,22 @@ var RadarCore = (function () {
     return escaped && new RegExp('(?:^|[^a-z0-9])' + escaped + '(?:$|[^a-z0-9])').test(text);
   }
   function matchesRules(item, rules) {
-    var text = normalize(plain(item.title) + ' ' + plain(item.summary));
+    var title = normalize(plain(item.title));
+    var text = title + ' ' + normalize(plain(item.summary));
+    var headlineRequired = isGoogleAlertNews(item);
     return rules.filter(function (rule) {
       return rule.clauses.some(function (clause) {
         return !(clause.exclude || []).some(function (term) { return contains(text, term); }) &&
-          clause.all.every(function (group) { return group.some(function (term) { return contains(text, term); }); });
+          clause.all.every(function (group) { return group.some(function (term) { return contains(text, term); }); }) &&
+          (!headlineRequired || clause.all.some(function (group) {
+            return group.some(function (term) { return contains(title, term); });
+          }));
       });
     }).map(function (rule) { return rule.tema; });
+  }
+  function isGoogleAlertNews(item) {
+    return /^google alerts\b/i.test(item.source || '') ||
+      /^https:\/\/(www\.)?google\.com(?:\.br)?\/url(?:\?|$)/i.test(item.url || '');
   }
   function allowed(item, include, exclude, rules) {
     var text = normalize(plain(item.title) + ' ' + plain(item.summary));
@@ -96,14 +105,16 @@ var RadarCore = (function () {
     });
     return {items: selected, overflow: overflow};
   }
-  function queueSelection(rows, today, include, exclude, rules) {
-    var used = rows.filter(function (r) { return r.diaSelecao === today; }).length;
+  function queueSelection(rows, today, include, exclude, rules, noDailyLimit) {
+    var used = rows.filter(function (r) {
+      return noDailyLimit ? r.estado === 'AGUARDANDO_ANALISE' : r.diaSelecao === today;
+    }).length;
     return rows.filter(function (r) {
-      return r.estado === 'NA_FILA' && allowed({title:r.titulo, summary:r.resumo}, include, exclude, rules);
+      return r.estado === 'NA_FILA' && allowed({title:r.titulo, summary:r.resumo, source:r.fonte, url:r.url}, include, exclude, rules);
     }).sort(function (a,b) { return String(a.coleta).localeCompare(String(b.coleta)) || String(a.chave).localeCompare(String(b.chave)); })
       .slice(0, Math.max(0, 10 - used)).map(function (r) { return r.chave; });
   }
-  return {matchesRules: matchesRules, queueSelection: queueSelection, normalize: normalize, plain: plain, canonicalUrl: canonicalUrl, terms: terms,
+  return {matchesRules: matchesRules, isGoogleAlertNews:isGoogleAlertNews, queueSelection: queueSelection, normalize: normalize, plain: plain, canonicalUrl: canonicalUrl, terms: terms,
     allowed: allowed, dayNumber: dayNumber, shift: shift, calendarSelection: calendarSelection, selectNews: selectNews};
 }());
 if (typeof module !== 'undefined') module.exports = RadarCore;

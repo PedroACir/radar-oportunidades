@@ -13,6 +13,7 @@ function setup() {
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock:()=>{}})},
  UrlFetchApp:{fetch:()=>({getResponseCode:()=>200,getContentText:()=> 'xml'})},
  SpreadsheetApp:{openById:()=>book,flush:()=>{}}});
+ context.UrlFetchApp.fetchAll=requests=>requests.map(request=>context.UrlFetchApp.fetch(request.url,request));
  const book={getSheetByName:name=>sheets[name],getId:()=> 'test-sheet'};
  for(const file of ['Core','Main','Analise','Notificacoes','Automacao','Validacao','Calibracao']) vm.runInContext(fs.readFileSync('src/'+file+'.js','utf8'),context);
  for(const [name,headers] of Object.entries(context.RADAR_HEADERS)) {
@@ -121,7 +122,7 @@ test('avaliação rejeita categorias, notas e vínculos desconhecidos e aplica a
  const {context}=setup();
  const today='2026-12-06';
  const invalid=[
-  geminiAnswer({categoria:'Outro'}),geminiAnswer({alcance:3}),geminiAnswer({evento:'inexistente'}),
+  geminiAnswer({categoria:'Outro'}),geminiAnswer({alcance:3}),
   geminiAnswer({prazo:'2026-02-30'})
  ];
  for(const response of invalid) assert.throws(()=>context.radarValidateAnalysis(response,[],{},today),/inválida/);
@@ -178,13 +179,22 @@ test('timeout do Slack exige conferência e somente uma confirmação negativa l
  assert.equal(rows['Entregas'][1][3],'ENVIADO');
 });
 
-test('coleta agendada evita repetir o mesmo dia depois de sucesso',()=>{
- const {context,rows}=setup();
+test('coleta agendada consulta novos feeds no mesmo dia e mantém limite e deduplicação',()=>{
+ const {context,rows,properties}=setup();
+ properties.set('RADAR_COLETA_CONCLUIDA','2026-12-06');
  context.collectRadar(true,true);
+ rows['Configurações'].push(['GOOGLE_ALERTS_RSS','https://www.google.com/alerts/feeds/fixture/alerta','']);
+ const priorFeed=context.parseFeedXml;
+ context.parseFeedXml=(_xml,source)=>source.startsWith('Google Alerts')
+  ? [{title:'MEI nova regra adicional',url:'https://example.com/adicional',summary:'',source,published:''}]
+  : priorFeed();
  const result=context.collectRadar(true,true);
- assert.equal(result.estado,'JA_COLETADO');
- assert.equal(rows['Execuções'].length,2);
- assert.equal(rows['Execuções'][1][1],'COLETA_AGENDADA');
+ assert.equal(result.googleAlertsLidos,1);
+ assert.equal(result.noticias,1);
+ assert.equal(result.selecionadasParaAnalise,0);
+ assert.equal(rows['Notícias'].length,14);
+ assert.equal(rows['Execuções'].length,3);
+ assert.equal(rows['Execuções'][2][1],'COLETA_AGENDADA');
 });
 
 test('coleta mantém o feed saudável e o calendário quando outra fonte falha',()=>{
@@ -428,9 +438,9 @@ test('ciclo agendado coleta e envia alerta elegível sem intervenção, uma vez 
  properties.set('SLACK_ENVIO_ATIVO','SIM');
  properties.set('SLACK_WEBHOOK_URL','https://hooks.slack.com/services/T123/B456/example');
  properties.set('RADAR_PROXIMO_RESUMO','2099-12');
- context.Utilities.formatDate=(_date,_zone,pattern)=>pattern === "yyyy-MM-dd'T'HH:mm" ? '2026-12-06T08:15' : '2026-12-06';
- context.parseFeedXml=()=>[];
- context.appendRadar(context.radarBook(),'Análises',[analysisEntry('N:1','UM','2026-12-06T11:00:00.000Z')]);
+ enableGemini(properties);
+ context.Utilities.formatDate=(_date,_zone,pattern)=>pattern === "yyyy-MM-dd'T'HH:mm" ? '2026-12-06T02:15' : '2026-12-06';
+ context.parseFeedXml=()=>[{title:'MEI nova regra',url:'https://example.com/noticia',summary:'',source:'teste',published:''}];
  let feedCalls=0, slackCalls=0;
  context.UrlFetchApp.fetch=(url,options)=>{
   if(url.startsWith('https://hooks.slack.com/')){
@@ -438,12 +448,17 @@ test('ciclo agendado coleta e envia alerta elegível sem intervenção, uma vez 
    assert.match(JSON.parse(options.payload).text,/Radar de Oportunidades \| Alerta/);
    return {getResponseCode:()=>200,getContentText:()=> 'ok',getHeaders:()=>({})};
   }
+  if(url.endsWith(':generateContent')) return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({
+   candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(geminiAnswer())}]}}]
+  })};
   feedCalls++;
   return {getResponseCode:()=>200,getContentText:()=> 'xml'};
  };
+ const first=context.executarCicloRadar({triggerUid:'127'});
  context.executarCicloRadar({triggerUid:'127'});
- context.executarCicloRadar({triggerUid:'127'});
- assert.equal(feedCalls,1);
+ assert.equal(first.coleta.noticias,1);
+ assert.equal(first.analise.noticias,1);
+ assert.equal(feedCalls,2);
  assert.equal(slackCalls,1);
  assert.equal(rows['Entregas'][1][3],'ENVIADO');
 });
@@ -531,4 +546,81 @@ test('análise de calendário usa a chave da planilha mesmo se o modelo devolver
  const result=JSON.parse(rows['Análises'][1][3]);
  assert.equal(result.evento,'');
  assert.equal(result.mudancaMaterial,false);
+});
+
+test('falha no lote paralelo preserva as fontes disponíveis por consulta individual',()=>{
+ const {context}=setup();
+ context.UrlFetchApp.fetchAll=()=>{throw new Error('timeout do lote');};
+ context.UrlFetchApp.fetch=url=>{
+  if(url.endsWith('/fora')) throw new Error('timeout');
+  return {getResponseCode:()=>200,getContentText:()=> 'xml'};
+ };
+ const result=context.radarReadFeeds([
+  {url:'https://example.com/fora'},{url:'https://www.google.com/alerts/feeds/fixture/ok'}
+ ]);
+ assert.equal(result.items.length,12);
+ assert.equal(result.googleAlertsLidos,1);
+ assert.deepEqual(Array.from(result.errors),['Fonte 0: falha de conexão']);
+});
+
+test('candidatos irrelevantes são omitidos e um vínculo desconhecido não invalida a classificação',()=>{
+ const {context}=setup();
+ const calendar=[{chave:'CAL-010:2027-01-01',titulo:'Início do perdão de dívidas do MEI',dataExibicao:'2027-01-01'}];
+ const item={tipo:'NOTICIA',titulo:'Papelarias fazem promoções para atrair clientes'};
+ const candidates=context.radarCandidates(item,new Map(),calendar);
+ assert.equal(candidates.length,0);
+ const result=context.radarValidateAnalysis(geminiAnswer({evento:'CAL-010:2027-01-01',mudancaMaterial:true}),candidates,item,'2026-12-08');
+ assert.equal(result.evento,'');
+ assert.equal(result.vinculoDescartado,true);
+ assert.equal(result.mudancaMaterial,false);
+ assert.equal(result.prioridade,'Alta');
+});
+
+test('uma análise anulada não produz projeção nem impede a reanálise',()=>{
+ const {context,rows,properties}=setup();
+ enableGemini(properties);
+ rows['Notícias'].push(['1','chave','MEI nova regra','','https://example.com/1','fonte','','2026-12-06T14:00:00Z','','AGUARDANDO_ANALISE']);
+ const bad=analysisEntry('N:1','CAL-ERRADO','2026-12-06T14:01:00Z',{anulada:true});
+ context.appendRadar(context.radarBook(),'Análises',[bad]);
+ assert.equal(context.radarSnapshots([bad]).size,0);
+ context.UrlFetchApp.fetch=()=>({getResponseCode:()=>200,getContentText:()=>JSON.stringify({
+  candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(geminiAnswer())}]}}]
+ })});
+ assert.equal(context.analisarRadarManual().noticias,1);
+ assert.equal(rows['Análises'].at(-1)[1],'N:1');
+ assert.equal(rows['Oportunidades'].at(-1)[1],'N:1');
+});
+
+test('suspensão ignora testes e termina só com alerta real enviado após o início',()=>{
+ const {context,rows,properties}=setup();
+ const now=Date.now();
+ const iso=ms=>new Date(ms).toISOString();
+ const book=context.radarBook();
+ rows['Configurações'].push(['SUSPENDER_TETO_ATE_ALERTA_DESDE',iso(now-60000),'']);
+ context.appendRadar(book,'Entregas',[
+  {tipo:'ALERTA',estado:'ENVIADO',instante:iso(now-120000)},
+  {tipo:'TESTE_FLUXO_REAL',estado:'ENVIADO',instante:iso(now-45000)},
+  {tipo:'ALERTA',estado:'PENDENTE',instante:iso(now-30000)},
+  {tipo:'ALERTA',estado:'INCERTO',instante:iso(now-20000)}
+ ]);
+ properties.set('RADAR_ANALISE_DIARIA',JSON.stringify({dia:'2026-12-06',NOTICIA:10,CALENDARIO:3}));
+ enableGemini(properties);
+ assert.equal(context.collectRadar(true,true).tetoDiarioSuspenso,true);
+ assert.equal(context.collectRadar(true,true).selecionadasParaAnalise,0);
+ assert.equal(rows['Notícias'].slice(1).filter(r=>r[9]==='AGUARDANDO_ANALISE').length,10);
+ const models=[];
+ context.Utilities.sleep=()=>{};
+ context.UrlFetchApp.fetch=url=>{
+  models.push(url.split('/').at(-1).split(':')[0]);
+  if(models.length===1) return {getResponseCode:()=>503,getHeaders:()=>({})};
+  return {getResponseCode:()=>200,getContentText:()=>JSON.stringify({
+   candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(geminiAnswer())}]}}]
+  })};
+ };
+ assert.equal(context.analisarRadarManual().noticias,9);
+ assert.equal(models[1],'gemini-3.5-flash-lite');
+ assert.equal(context.radarTetoSuspenso(book,context.radarConfig(book)),true);
+ context.appendRadar(book,'Entregas',[{tipo:'ALERTA',estado:'ENVIADO',instante:iso(now-10000)}]);
+ assert.equal(context.radarTetoSuspenso(book,context.radarConfig(book)),false);
+ assert.equal(context.analisarRadarManual().noticias,0);
 });

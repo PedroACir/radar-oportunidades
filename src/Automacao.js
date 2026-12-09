@@ -39,6 +39,7 @@ function radarRuntimeStatus() {
     geminiUsoGratuitoConfirmado:props.getProperty('GEMINI_USO_GRATUITO_CONFIRMADO') === 'SIM',
     slackConfigurado:!!props.getProperty('SLACK_WEBHOOK_URL'),
     envioSlackAtivo:props.getProperty('SLACK_ENVIO_ATIVO') === 'SIM',
+    tetoDiarioSuspenso:radarTetoSuspenso(radarBook(), config),
     automacaoAtiva:!!props.getProperty('RADAR_GATILHO')
   };
 }
@@ -60,7 +61,6 @@ function prepararAbasRadar() {
 
 function executarCicloRadar(event) {
   var now = new Date();
-  var local = Utilities.formatDate(now, 'America/Sao_Paulo', "yyyy-MM-dd'T'HH:mm");
   var props = PropertiesService.getScriptProperties();
   if (event && event.triggerUid && event.triggerUid !== props.getProperty('RADAR_GATILHO')) return;
   var result = {}, problems = [];
@@ -69,11 +69,7 @@ function executarCicloRadar(event) {
     catch (error) { problems.push(name); }
   }
   // O corte mensal usa o instante de início, mesmo se o ciclo terminar mais tarde.
-  if (event && event.triggerUid) {
-    if (local.slice(11) >= '08:00') run('coleta', function () { return collectRadar(true, true); });
-  } else {
-    run('coleta', function () { return collectRadar(true); });
-  }
+  run('coleta', function () { return collectRadar(true, !!(event && event.triggerUid)); });
   if (props.getProperty('GEMINI_USO_GRATUITO_CONFIRMADO') === 'SIM') {
     run('analise', function () {
       var analysis = analisarRadarManual();

@@ -81,3 +81,11 @@ test('cinco grupos preservam AND/OR e exclusões locais', () => {
  assert.ok(match('IA para MEI').includes('Oportunidade'));
  assert.deepEqual(match('Galeria para MEI'),[]);
 });
+
+test('Google Alerts exige evidência do filtro no título para excluir trechos de links relacionados',()=>{
+ const rules=require('../config/filtros.json');
+ const unrelated={title:'Carro capota e atinge casa - G1',summary:'Perdão de dívidas do MEI começa em janeiro',source:'Google Alerts 24'};
+ assert.deepEqual(core.matchesRules(unrelated,rules),[]);
+ const related={...unrelated,title:'Perdão de dívidas do MEI começa em janeiro'};
+ assert.ok(core.matchesRules(related,rules).includes('Risco'));
+});

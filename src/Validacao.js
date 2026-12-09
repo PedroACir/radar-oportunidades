@@ -32,7 +32,7 @@ function validarAnaliseEPreviaRadar() {
 function registrarValidacaoAnaliseRadar(result) {
   var preview = simularNotificacoes();
   var book = radarBook();
-  var journal = readRows(book, RADAR_ANALYSIS);
+  var journal = radarActiveAnalysis(readRows(book, RADAR_ANALYSIS));
   var report = {analise:result, noticiasAnalisadas:journal.filter(function (row) {
     return row.entrada.startsWith('N:');
   }).length, calendarioAnalisado:journal.filter(function (row) {
