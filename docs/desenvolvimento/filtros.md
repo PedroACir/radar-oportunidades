@@ -14,4 +14,4 @@ Interpretações adotadas devido a aspas e parênteses incompletos no texto rece
 
 Essas interpretações devem ser conferidas com exemplos na validação da coleta. Não são expressões regulares fornecidas pelo usuário: o código procura termos/frases literais e combina os resultados.
 
-A página informada é o diretório de feeds da Agência Sebrae. O feed nacional usado é `https://agenciasebrae.com.br/feed/`. Nenhum URL privado de Google Alerts foi fornecido até esta revisão.
+A página informada é o diretório de feeds da Agência Sebrae. O feed nacional usado é `https://agenciasebrae.com.br/feed/`. Os endereços dos feeds do Google Alerts ficam na configuração operacional. Para essas notícias, o filtro exige que o título contenha ao menos um termo da cláusula atendida. Isso reduz correspondências causadas por trechos sobre outras notícias.

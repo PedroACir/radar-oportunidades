@@ -16,3 +16,5 @@ Descrevem as condições de uso e a qualidade esperada do Radar.
 
 
 Veja também os [requisitos funcionais](requisitos-funcionais.md).
+
+O teto diário é aplicado às tentativas de análise. A exceção operacional autorizada para notícias termina no primeiro alerta real aceito pelo Slack após o início configurado. Consulte o [guia de operação](../desenvolvimento/configuracao.md#exceção-até-o-próximo-alerta-real).

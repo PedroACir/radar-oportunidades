@@ -2,7 +2,7 @@
 
 **Situação:** em validação com a equipe.
 
-Identificadores preservados do [levantamento inicial](../../requisitos/radar-oportunidades-requisitos-v0.1.md). Decisões atualizadas em 06/12/2026. **Definido** indica uma decisão registrada; **A completar**, uma decisão pendente; **Proposto**, uma sugestão ainda não aprovada.
+Identificadores preservados do [levantamento inicial](../../requisitos/radar-oportunidades-requisitos-v0.1.md). Decisões atualizadas em 08/12/2026. **Definido** indica uma decisão registrada; **A completar**, uma decisão pendente; **Proposto**, uma sugestão ainda não aprovada.
 
 Descrevem o que o Radar deve fazer. Os identificadores abaixo pertencem a este documento e serão mantidos nas próximas revisões dele.
 
@@ -10,10 +10,10 @@ Descrevem o que o Radar deve fazer. Os identificadores abaixo pertencem a este d
 
 | ID | Requisito | Situação |
 |---|---|---|
-| RF-01 | Coletar diariamente, às 8h de Brasília, informações do Google Alerts com os filtros existentes, dos feeds da Agência Sebrae e do arquivo Calendário de Datas do Radar Sebrae.xlsx. Considerar uma janela padrão de 60 dias, ampliada para a antecedência específica do evento quando ela for maior. | Fontes, frequência, horário e janela definidos; configuração dos feeds a completar. |
+| RF-01 | Coletar todos os dias, a cada ciclo agendado de 15 minutos no horário de Brasília, informações do Google Alerts com os filtros existentes, dos feeds da Agência Sebrae e do arquivo Calendário de Datas do Radar Sebrae.xlsx. Considerar uma janela padrão de 60 dias, ampliada para a antecedência específica do evento quando ela for maior. | Cadência revisada em 08/12/2026. Fontes e janela definidas. |
 | RF-02 | Aplicar os filtros e termos de exclusão mantidos pela equipe interna, encaminhando para análise apenas informações que atendam a esses critérios. | Definido. |
 | RF-03 | Registrar os dados coletados no Google Sheets, mantendo a fonte e a data da coleta para consulta pela equipe. | Definido. |
-| RF-04 | Evitar repetições e reunir notícias de diferentes fontes sobre o mesmo evento em uma única oportunidade. Avaliar a relevância das atualizações pelos critérios de urgência, alcance, impacto no negócio e prazo do RF-06. | Critérios definidos; limiar de mudança relevante e regra de novo alerta serão detalhados no desenvolvimento. |
+| RF-04 | Evitar repetições e reunir notícias de diferentes fontes sobre o mesmo evento em uma única oportunidade. Avaliar a relevância das atualizações pelos critérios de urgência, alcance, impacto no negócio e prazo do RF-06. | Regra inicial implementada. Precisão das associações em calibração. |
 
 ### Analisar
 
@@ -71,10 +71,10 @@ Somar os quatro critérios: **0–2 = baixa; 3–5 = média; 6–8 = alta**. Pra
 
 Exemplo: urgência 2 + alcance 1 + impacto 2 + prazo 2 = **7 pontos, prioridade alta**. O prazo para agir pode anteceder o evento devido à preparação necessária.
 
-Para atualizações (RF-04), a proposta é comparar a avaliação anterior com a nova. Alterações que elevem a prioridade ou mudem materialmente a ação ou seu prazo podem ser relevantes. O gatilho exato de reenvio será definido no desenvolvimento; repetição de conteúdo não justifica novo alerta.
+Para atualizações (RF-04), a proposta é comparar a avaliação anterior com a nova. Alterações que elevem a prioridade ou mudem materialmente a ação ou seu prazo podem ser relevantes. A implementação gera uma nova versão de alerta quando a oportunidade passa a Alta ou permanece Alta com mudança material de ação ou prazo. Uma nova fonte por si só apenas enriquece o registro.
 
 ## Coleta, alertas e fechamento mensal
 
-A coleta ocorre todos os dias, às 8h de Brasília, seguida da análise das informações coletadas. Alertas de prioridade alta são enviados assim que identificados, com limite de cinco dias corridos **desde a coleta**, não desde a publicação da notícia.
+A coleta roda ao longo de todo o dia, a cada ciclo agendado de 15 minutos. Cada coleta é seguida da análise da fila. Alertas de prioridade alta são enviados assim que identificados, com limite de cinco dias corridos **desde a coleta**, não desde a publicação da notícia.
 
-O resumo mensal utiliza os dados já armazenados pelas coletas diárias, sem exigir uma coleta especial no fechamento. Todos os resumos seguem o mês civil: por exemplo, de **01/12 às 00h até 31/12 às 18h**, no horário de Brasília. O recorte usa a data de coleta registrada no RF-03, mesmo quando o evento do calendário ocorrer em um mês futuro. Como exceção ao recorte mensal, informações registradas após as 18h do último dia por coleta atrasada ou reprocessamento entram no resumo seguinte. Preservar a data original da coleta e controlar a inclusão no resumo para evitar perdas e duplicações. Por exemplo, um registro disponibilizado em 31/12 às 19h entra no resumo de janeiro. Essa transferência não adia alertas de prioridade alta, que continuam sendo enviados assim que identificados.
+O resumo mensal utiliza os dados já armazenados pelas coletas, sem exigir uma coleta especial no fechamento. Todos os resumos seguem o mês civil: por exemplo, de **01/12 às 00h até 31/12 às 18h**, no horário de Brasília. O recorte usa a data de coleta registrada no RF-03, mesmo quando o evento do calendário ocorrer em um mês futuro. Como exceção ao recorte mensal, informações registradas após as 18h do último dia por coleta atrasada ou reprocessamento entram no resumo seguinte. Preservar a data original da coleta e controlar a inclusão no resumo para evitar perdas e duplicações. Por exemplo, um registro disponibilizado em 31/12 às 19h entra no resumo de janeiro. Essa transferência não adia alertas de prioridade alta, que continuam sendo enviados assim que identificados.
